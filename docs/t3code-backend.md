@@ -78,10 +78,14 @@ Every selected option is checked against the model's catalog descriptors.
 
 ### Capability gate
 
-Every call first runs `tools/list` and refuses unless T3 offers every tool in `REQUIRED_TOOLS` in `bin/fm-t3-mcp.mjs` (the thread, project, configuration, pending-request, and catalog tools) and `t3_environment_read`.
+Every call first runs `tools/list` and refuses unless T3 offers every tool in `REQUIRED_TOOLS` in `bin/fm-t3-mcp.mjs` (the thread, project, and catalog tools), one form of each `TOOL_FAMILIES` entry (the configuration and pending-request tools), and `t3_environment_read`.
 It then refuses unless `t3_environment_read` reports the environment id recorded at sign-in, so a different T3 server behind the same address is never driven with this credential.
 A refusal names the missing tool or both environment ids, and spawn, control, and teardown stop before their first mutation.
 This gate replaces the HTTP dispatch probe and version floor of the pre-V2 transport, which T3 0.0.46 removed.
+
+Both T3 tool-name sets are accepted.
+Older builds offer `t3_thread_configuration` and the three `t3_pending_request_list`, `t3_pending_request_read`, and `t3_pending_request_respond` tools; the 0.1.8 nightlies offer `t3_thread_configure` and one `t3_pending_request` tool whose `action` is `list`, `read`, or `respond`.
+Firstmate calls the newer name when the server lists it, else the older one, and a refusal names both forms of what is missing.
 
 ## Task shape and metadata
 

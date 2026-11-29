@@ -92,14 +92,22 @@ t3_fake_credential() {
 }
 
 # t3_fake_calls <tool>: the logged arguments of every call to <tool>, one JSON
-# object per line.
+# object per line. A legacy configuration or pending-request name also matches
+# a call to its renamed tool, logged without the action, so one assertion holds
+# under either FM_T3_FAKE_TOOL_NAMES set.
 t3_fake_calls() {
   node -e '
 const tool = process.argv[1];
+const legacyName = (e) => (e.tool === "t3_thread_configure" ? "t3_thread_configuration" : e.tool === "t3_pending_request" ? `t3_pending_request_${e.arguments?.action}` : null);
 for (const line of require("fs").readFileSync(process.argv[2], "utf8").split("\n")) {
   if (!line) continue;
   const e = JSON.parse(line);
-  if (e.tool === tool && !e.dropped) console.log(JSON.stringify(e.arguments ?? {}));
+  if (e.dropped) continue;
+  if (e.tool === tool) console.log(JSON.stringify(e.arguments ?? {}));
+  else if (legacyName(e) === tool) {
+    const { action, ...rest } = e.arguments ?? {};
+    console.log(JSON.stringify(rest));
+  }
 }
 ' "$1" "$T3_FAKE_LOG"
 }

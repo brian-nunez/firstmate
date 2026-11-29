@@ -18,15 +18,20 @@
 //   - archive is distinct from run end: the active run ends asynchronously;
 //   - a send is committed before its reply, which dropReplyTools can lose;
 //   - pendingRequestCount counts every pending runtime request, while the
-//     t3_pending_request_* tools see only user-input questions.
+//     pending-request tools see only user-input questions;
+//   - a tool the server does not list answers unknown_tool.
 //
-// Usage: t3-fake-server.mjs --case-file <file> --port-file <file> [--parent-pid <pid>]
+// Usage: [FM_T3_FAKE_TOOL_NAMES=legacy|renamed] t3-fake-server.mjs --case-file <file> --port-file <file> [--parent-pid <pid>]
+// FM_T3_FAKE_TOOL_NAMES picks the default tool names: legacy (the default:
+// t3_thread_configuration and the three t3_pending_request_* tools) or renamed
+// (the 0.1.8 nightlies' t3_thread_configure and t3_pending_request with an
+// action).
 // <case-file> holds the path of the current case directory. Every request
 // re-reads <case-dir>/world.json, writes it back after a mutation, and appends
 // one JSON line to <case-dir>/requests.jsonl, so a test can switch cases and
 // edit the world between calls. World keys (all optional):
 //   tokens (accepted bearers; sign-in appends), environmentId, serverVersion,
-//   tools (array of names; default all), revoked (every /mcp call is 401),
+//   tools (array of names; default ALL_TOOLS), revoked (every /mcp call is 401),
 //   sse (SSE replies), expiresIn (seconds), bindWorktree, bindInstance,
 //   bindRuntimeMode, bindModel, bindOptions (override what a launch binds),
 //   archiveKeepsRun (archive never ends the run), interruptStuck or
@@ -59,11 +64,15 @@ import path from "node:path";
 const args = {};
 for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].slice(2)] = process.argv[i + 1];
 
+const TOOL_NAMES = {
+  legacy: ["t3_thread_configuration", "t3_pending_request_list", "t3_pending_request_read", "t3_pending_request_respond"],
+  renamed: ["t3_thread_configure", "t3_pending_request"],
+};
 const ALL_TOOLS = [
   "t3_thread_launch", "t3_thread_send", "t3_thread_read", "t3_thread_wait", "t3_thread_interrupt",
-  "t3_thread_organize", "t3_thread_list", "t3_thread_configuration", "t3_project_list", "t3_project_create",
-  "t3_pending_request_list", "t3_pending_request_read", "t3_pending_request_respond",
+  "t3_thread_organize", "t3_thread_list", "t3_project_list", "t3_project_create",
   "orchestrator_capabilities", "t3_environment_read",
+  ...TOOL_NAMES[process.env.FM_T3_FAKE_TOOL_NAMES || "legacy"],
 ];
 const ACTIVE = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 const TERMINAL = new Set(["completed", "failed", "cancelled", "interrupted", "rolled_back"]);
@@ -186,12 +195,14 @@ function listItem(x) {
 
 // Returns [result, changed].
 async function callTool(w, name, a) {
+  if (!(w.tools ?? ALL_TOOLS).includes(name)) return [err("unknown_tool", `no tool ${name}`), false];
   const fail = (w.failTools ?? {})[name];
   if (fail) return [err(fail.code, fail.message), false];
   const threads = (w.threads = w.threads ?? {});
   const projects = (w.projects = w.projects ?? []);
   const t = a.threadId !== undefined ? threads[a.threadId] : undefined;
-  switch (name) {
+  const op = name === "t3_thread_configure" ? "t3_thread_configuration" : name === "t3_pending_request" ? `t3_pending_request_${a.action}` : name;
+  switch (op) {
     case "t3_environment_read":
       return [ok({ environmentId: w.environmentId ?? "env-fake-1", serverVersion: w.serverVersion ?? "0.0.46-nightly.fake" }), false];
     case "orchestrator_capabilities":
@@ -305,7 +316,7 @@ async function callTool(w, name, a) {
       if (!t) return [notFound(a.threadId), false];
       const q = pendingRequests(t).find((r) => r.id === a.requestId && r.kind === "user_input");
       if (!q) return [err("request_not_found", `Request ${a.requestId} is not a pending question in thread ${a.threadId}.`), false];
-      if (name === "t3_pending_request_read") return [ok({ requestId: q.id, questions: q.questions ?? [] }), false];
+      if (op === "t3_pending_request_read") return [ok({ requestId: q.id, questions: q.questions ?? [] }), false];
       q.status = "resolved";
       q.answers = a.answers;
       return [ok({ sequence: 1 }), true];

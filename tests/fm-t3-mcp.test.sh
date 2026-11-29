@@ -131,6 +131,40 @@ test_gate_refuses_missing_tools() {
   pass "fm-t3-mcp gate: refuses a server missing a required tool or its identity tool"
 }
 
+test_gate_accepts_renamed_tools() {
+  local project thread
+  fresh_case gate-renamed
+  t3_fake_set 'w.tools = ["t3_thread_launch","t3_thread_send","t3_thread_read","t3_thread_wait","t3_thread_interrupt","t3_thread_organize","t3_thread_list","t3_thread_configure","t3_project_list","t3_project_create","t3_pending_request","orchestrator_capabilities","t3_environment_read"]'
+  mcp status
+  expect_code 0 "$RC" "a server with the renamed configuration and pending-request tools passes the gate: $ERR"
+  mcp project-ensure --root "$TMP_ROOT/proj"
+  project=$(field "$OUT" projectId)
+  mcp launch --project "$project" --title renamed --model-selection "$SEL" --worktree "$WT"
+  expect_code 0 "$RC" "a launch reads its configuration back through t3_thread_configure: $ERR"
+  thread=$(field "$OUT" threadId)
+  assert_equals "{\"threadId\":\"$thread\"}" "$(t3_fake_calls t3_thread_configure)" "the configuration read sends only the thread id"
+  t3_fake_set 'w.threads["thread-q"] = { threadId: "thread-q", projectId: "p", status: "running", activeRunId: "run-q", archived: false, worktreePath: null, items: [],
+    runs: [{ runId: "run-q", ordinal: 1, status: "running" }],
+    runtimeRequests: [{ id: "req-question", kind: "user_input", status: "pending", questions: [{ id: "q1", question: "Which?" }] }] }'
+  mcp requests --thread thread-q
+  expect_code 0 "$RC" "requests through t3_pending_request: $ERR"
+  assert_equals Which? "$(field "$OUT" questions.0.questions.0.question)" "the question is read through t3_pending_request"
+  printf '{"q1":"a"}' > "$TMP_ROOT/answers"
+  mcp respond --thread thread-q --request req-question --answers-file "$TMP_ROOT/answers"
+  expect_code 0 "$RC" "respond through t3_pending_request: $ERR"
+  assert_equals '{"action":"list","threadId":"thread-q"}
+{"action":"read","threadId":"thread-q","requestId":"req-question"}
+{"action":"respond","threadId":"thread-q","requestId":"req-question","answers":{"q1":"a"}}' "$(t3_fake_calls t3_pending_request)" "list, read, and respond go through t3_pending_request with an action"
+  assert_no_grep '"tool":"t3_thread_configuration"' "$T3_FAKE_LOG" "no call uses the legacy configuration name"
+  assert_no_grep '"tool":"t3_pending_request_' "$T3_FAKE_LOG" "no call uses a legacy pending-request name"
+  t3_fake_set 'w.tools = ["t3_thread_launch","t3_thread_send","t3_thread_read","t3_thread_wait","t3_thread_interrupt","t3_thread_organize","t3_thread_list","t3_project_list","t3_project_create","t3_pending_request_list","t3_pending_request_read","orchestrator_capabilities","t3_environment_read"]'
+  mcp status
+  expect_code 4 "$RC" "a server with neither form of the configuration and pending-request tools is refused"
+  assert_equals capability_gate "$(field "$OUT" error.code)" "the refusal is the capability gate"
+  assert_contains "$ERR" "lacks t3_thread_configure or t3_thread_configuration, t3_pending_request or t3_pending_request_respond;" "the refusal names either form of what is missing"
+  pass "fm-t3-mcp gate: the renamed t3_thread_configure and t3_pending_request pass and are used; a server with neither form is refused"
+}
+
 test_environment_mismatch_refused() {
   fresh_case env-mismatch '{"environmentId":"env-other"}'
   mcp status
@@ -805,6 +839,7 @@ test_login_origin_defaults
 test_login_refuses_other_ceilings
 test_status_gate_and_protocol
 test_gate_refuses_missing_tools
+test_gate_accepts_renamed_tools
 test_environment_mismatch_refused
 test_expiry_and_permissions
 test_revoked_credential_refused
